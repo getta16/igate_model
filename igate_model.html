@@ -35,7 +35,7 @@
   .warn{color:var(--red);font-weight:600;min-height:1em;white-space:pre-line}
   .lbl{font:600 11px "Segoe UI",Tahoma,sans-serif;padding:2px 6px;border-radius:4px;color:#fff;background:#2b3a55d9;white-space:nowrap;pointer-events:none}
   .lbl.gate{background:#3949abe6;pointer-events:auto;cursor:pointer}.lbl.gate:hover{background:#d62828}
-  .lbl.fto{background:#1f9d47e6}.lbl.weir{background:#b71c1ce6}
+  .lbl.weir{background:#b71c1ce6}
   /* ---------- detail modal (สไตล์ iGate: ตั้งค่า Gate Open + Report) ---------- */
   #modal{position:fixed;inset:0;background:#0f172a66;display:flex;align-items:center;justify-content:center;padding:16px;z-index:10}
   #modal[hidden]{display:none}
@@ -79,7 +79,6 @@
   </div>
   <div class="body">
     <h2>ประตูระบายน้ำ (ปรับระยะบาน หรือ ตั้ง Q)</h2><div id="gates"></div>
-    <h2>FTO (ช่องระบายข้าง)</h2><div id="ftos"></div>
     <h2>ปั๊มน้ำ (ท่อ 4")</h2>
     <div class="btns"><button id="pumpBtn" class="on">ปั๊ม: เปิด</button></div>
     <div id="pumpCtl"></div>
@@ -150,12 +149,10 @@ const CFG = {
     path:[[0.6,0.16],[1.74,0.16],[1.74,0.84],[0.6,0.84]]},   // แนวศูนย์กลางราง
   gate: {leafH:0.35, maxOpen:0.20, speed:0.025, Cd:0.61},
   gates:[{id:'iGate1', s:0.03}, {id:'iGate2', s:0.80}, {id:'iGate3', s:2.36}],
-  fto:  {area:0.004},
-  ftos: [{id:'FTO1', s:0.55}, {id:'FTO2', s:2.18}],
   weir: {crest:0.12, plateH:0.20},
   pump: {qmax:0.006},
   qMaxUI: 0.012,                                // ช่วงสไลเดอร์ Q (m3/s)
-  pipe: {supplyR:0.1143/2, drainR:0.0889/2, manifoldZ:0.66}
+  pipe: {supplyR:0.1143/2}
 };
 const B=CFG.base, CH=CFG.channel, W=CH.w, T=CH.t, WH=CH.wallH, G=9.81;
 const V3=(x,y,z)=>new THREE.Vector3(x,y,z), UP=V3(0,1,0);
@@ -194,16 +191,12 @@ const M={
   gate:new THREE.MeshStandardMaterial({color:0xd62828,roughness:0.45}),
   gateHi:new THREE.MeshStandardMaterial({color:0xff5a3c,roughness:0.4,emissive:0x501000}),
   actuator:new THREE.MeshStandardMaterial({color:0x2e3a4b,roughness:0.5,metalness:0.3}),
-  fto:new THREE.MeshPhysicalMaterial({color:0x2bb24c,transparent:true,opacity:0.35,roughness:0.2,side:THREE.DoubleSide,depthWrite:false}),
-  ftoLeaf:new THREE.MeshStandardMaterial({color:0x1d8a3a}),
   pipeSupply:new THREE.MeshStandardMaterial({color:0x9aa7b4,roughness:0.5,metalness:0.2}),
-  pipeDrain:new THREE.MeshStandardMaterial({color:0x2bb24c,roughness:0.5}),
   pumpBody:new THREE.MeshStandardMaterial({color:0xb9c2cb,metalness:0.6,roughness:0.35}),
   pumpMotor:new THREE.MeshStandardMaterial({color:0x1f6fd1,metalness:0.3,roughness:0.4}),
   water:new THREE.MeshPhysicalMaterial({color:0x4f8fe0,transparent:true,opacity:0.62,roughness:0.08}),
   waterFall:new THREE.MeshPhysicalMaterial({color:0x7fb0ee,transparent:true,opacity:0.55,roughness:0.1,side:THREE.DoubleSide,depthWrite:false}),
-  edge:new THREE.LineBasicMaterial({color:0x6f93b5,transparent:true,opacity:0.7}),
-  ftoEdge:new THREE.LineBasicMaterial({color:0x1f9d47})
+  edge:new THREE.LineBasicMaterial({color:0x6f93b5,transparent:true,opacity:0.7})
 };
 
 /* ---------------- helpers ---------------- */
@@ -211,7 +204,7 @@ function group(name,parent=model){const g=new THREE.Group();g.name=name;parent.a
 function box(name,sx,sy,sz,mat,x,y,z,parent){
   const m=new THREE.Mesh(new THREE.BoxGeometry(sx,sy,sz),mat); m.name=name; m.position.set(x,y,z);
   m.castShadow=!mat.transparent; m.receiveShadow=true;
-  if(mat===M.acrylic||mat===M.fto){const e=new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry),mat===M.fto?M.ftoEdge:M.edge);e.name=name+'_Edges';m.add(e);}
+  if(mat===M.acrylic){const e=new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry),M.edge);e.name=name+'_Edges';m.add(e);}
   parent.add(m); return m;
 }
 function cylBetween(name,a,b,r,mat,parent,seg=28){
@@ -347,17 +340,6 @@ const gates=CFG.gates.map((cfg,idx)=>{
   return {cfg,g,leaf,rod,led,H,top};
 });
 
-/* ---------------- FTO ---------------- */
-const ftos=CFG.ftos.map(cfg=>{
-  const sg=segOf(cfg.s),p=segPoint(sg,cfg.s),off=sg.inner*(W/2+T+0.045);
-  const g=group(cfg.id); g.position.copy(p); g.rotation.y=sg.yaw;
-  box(`${cfg.id}_Chamber`,0.1,0.3,0.08,M.fto,0,0.07,off,g);
-  const leaf=box(`${cfg.id}_Leaf`,0.08,0.05,0.006,M.ftoLeaf,0,0.025,sg.inner*(W/2+T+0.004),g);
-  const wp=V3(p.x+sg.across.x*off,p.y,p.z+sg.across.y*off);
-  label(cfg.id,wp.clone().add(V3(0,0.28,0)),'fto');
-  return {cfg,g,leaf,bottom:V3(wp.x,p.y-0.08,wp.z),reach:reachOf(cfg.s)};
-});
-
 /* ---------------- weir + nappe ---------------- */
 const lastSeg=segs[segs.length-1];
 const weirP=segPoint(lastSeg,LTOT+0.003); weirP.y=B+CH.bedEnd;
@@ -390,16 +372,11 @@ fan.rotation.z=Math.PI/2; fan.position.set(PX+0.255,PY,PZ); pump.add(fan);
 box('Pump_TerminalBox',0.06,0.04,0.06,M.pumpMotor,PX+0.14,PY+0.075,PZ,pump);
 box('Pump_Foot1',0.03,0.03,0.12,M.pumpBody,PX,B+0.03,PZ,pump); box('Pump_Foot2',0.03,0.03,0.12,M.pumpMotor,PX+0.2,B+0.03,PZ,pump);
 label('ปั๊มน้ำ',V3(PX+0.1,PY+0.15,PZ));
-const RS=CFG.pipe.supplyR,RD=CFG.pipe.drainR,YD=B+0.155,RISER_TOP=B+UT.y0+UT.h+0.08,OUT=V3(0.26,B+UT.y0+UT.h+0.035,0.30);
+const RS=CFG.pipe.supplyR,YD=B+0.155,RISER_TOP=B+UT.y0+UT.h+0.08,OUT=V3(0.26,B+UT.y0+UT.h+0.035,0.30);
 pipe('Pipe_Suction_4in',[V3(LT.x1-0.02,PY,PZ),V3(PX-0.03,PY,PZ)],RS,M.pipeSupply);
 pipe('Pipe_Supply_4in',[V3(PX,PY,PZ),V3(PX,YD,PZ),V3(PX,YD,0.30),V3(0.12,YD,0.30),V3(0.12,RISER_TOP,0.30),V3(0.26,RISER_TOP,0.30),OUT],RS,M.pipeSupply);
 flange('Pipe_Suction_Flange',V3(LT.x1+T,PY,PZ),V3(1,0,0),RS,M.pipeSupply);
 label('ท่อสูบน้ำ 4"',V3(0.45,YD+0.08,0.30));
-const YDR=B+RD+0.004, MZ=CFG.pipe.manifoldZ, [f1,f2]=ftos;
-pipe('Pipe_Drain_FTO1_3in',[f1.bottom.clone().setY(f1.bottom.y+0.01),V3(f1.bottom.x,YDR,f1.bottom.z),V3(f1.bottom.x,YDR,MZ)],RD,M.pipeDrain);
-pipe('Pipe_Drain_FTO2_3in',[f2.bottom.clone().setY(Math.max(f2.bottom.y+0.01,YDR)),V3(f2.bottom.x,YDR,f2.bottom.z),V3(f2.bottom.x,YDR,MZ),V3(LT.x1-0.02,YDR,MZ)],RD,M.pipeDrain);
-flange('Pipe_Drain_Flange',V3(LT.x1+T,YDR,MZ),V3(1,0,0),RD,M.pipeDrain);
-label('ท่อระบายน้ำ 3"',V3(1.0,YDR+0.07,MZ));
 const jet=new THREE.Mesh(new THREE.CylinderGeometry(1,1,1,20).translate(0,-0.5,0),M.waterFall);
 jet.name='Pump_OutletJet'; jet.position.copy(OUT); model.add(jet);
 
@@ -409,8 +386,8 @@ jet.name='Pump_OutletJet'; jet.position.copy(OUT); model.add(jet);
 const S={mode:'sim',speed:1,pumpOn:true,pumpSpeed:0.7,
   target:[0.06,0.08,0.10],open:[0.06,0.08,0.10],
   gmode:['open','open','open'],qset:[0.003,0.003,0.003],qsat:[false,false,false],
-  fto:[0,0],VU:0,VL:0,V:[0,0,0],eta:reaches.map(R=>R.minBed),
-  Q:{pump:0,gate:[0,0,0],fto:[0,0],weir:0},warn:''};
+  VU:0,VL:0,V:[0,0,0],eta:reaches.map(R=>R.minBed),
+  Q:{pump:0,gate:[0,0,0],weir:0},warn:''};
 function resetSim(){S.VU=upper.area*0.20;S.VL=lower.area*0.25;S.V=[0,0,0];S.open=[...S.target];}
 resetSim();
 const Cd=CFG.gate.Cd, AMAX=CFG.gate.maxOpen;
@@ -445,18 +422,16 @@ function step(dt){
   const hL=S.VL/lower.area;
   const Qg=[0,1,2].map(i=>{const {hu,hd}=heads(i);return gateQ(hu,hd,S.open[i]);});
   const H=dAt(2,LTOT)-CFG.weir.crest,Qw=H>0?1.84*W*Math.pow(H,1.5):0;
-  const Qf=ftos.map((f,i)=>{const h=dAt(f.reach,f.cfg.s);return S.fto[i]>0&&h>0?0.6*CFG.fto.area*S.fto[i]*Math.sqrt(2*G*h):0;});
   const Qp=S.pumpOn&&hL>0.03?CFG.pump.qmax*S.pumpSpeed:0;
-  const fIn=[0,0,0]; ftos.forEach((f,i)=>fIn[f.reach]+=Qf[i]);
   S.VU+=(Qp-Qg[0])*dt;
-  S.V[0]+=(Qg[0]-Qg[1]-fIn[0])*dt; S.V[1]+=(Qg[1]-Qg[2]-fIn[1])*dt; S.V[2]+=(Qg[2]-Qw-fIn[2])*dt;
-  S.VL+=(Qw+Qf[0]+Qf[1]-Qp)*dt;
+  S.V[0]+=(Qg[0]-Qg[1])*dt; S.V[1]+=(Qg[1]-Qg[2])*dt; S.V[2]+=(Qg[2]-Qw)*dt;
+  S.VL+=(Qw-Qp)*dt;
   const w=[];
   const capU=upper.area*(UT.h-0.02); if(S.VU>capU){S.VL+=S.VU-capU;S.VU=capU;w.push('ถังบนล้น');}
   reaches.forEach((R,r)=>{if(S.V[r]>R.cap){S.VL+=S.V[r]-R.cap;S.V[r]=R.cap;w.push(`น้ำล้นตลิ่งราง ช่วง ${r+1}`);}if(S.V[r]<0)S.V[r]=0;});
   S.qsat.forEach((s,i)=>s&&w.push(`${CFG.gates[i].id}: Q ที่ตั้งเกินความสามารถ (บานเปิดสุด)`));
   if(S.VU<0)S.VU=0; if(S.VL<0)S.VL=0;
-  S.warn=w.join('\n'); S.Q={pump:Qp,gate:Qg,fto:Qf,weir:Qw};
+  S.warn=w.join('\n'); S.Q={pump:Qp,gate:Qg,weir:Qw};
 }
 
 /* ---------------- state -> 3D ---------------- */
@@ -474,7 +449,6 @@ function syncVisuals(t){
     gt.led.material.color.setHex(c); gt.led.material.emissive.setHex(c);
     gt.leaf.material=(i===hoverGate||i===detailGate)?M.gateHi:M.gate;
   });
-  ftos.forEach((f,i)=>f.leaf.position.y=0.025+S.fto[i]*0.045);
   updateNappe(dAt(2,LTOT)-CFG.weir.crest,lower.yb+hL);
   const jl=OUT.y-(upper.yb+hU); jet.visible=S.Q.pump>0&&jl>0;
   const jr=0.012+0.02*Math.sqrt(S.Q.pump/CFG.pump.qmax); jet.scale.set(jr,Math.max(jl,0.001),jr);
@@ -498,9 +472,6 @@ function slider(parent,cls,name,min,max,step,val,fmt,onInput){
   const upd=()=>{out.textContent=fmt(+inp.value);onInput(+inp.value);}; inp.addEventListener('input',upd); upd();
   parent.appendChild(d); return {inp,out,set(v){inp.value=v;out.textContent=fmt(v);}};
 }
-slider(document.getElementById('ftos'),'f','FTO1',0,100,1,0,v=>`${v}%`,v=>S.fto[0]=v/100);
-slider(document.getElementById('ftos'),'f','FTO2',0,100,1,0,v=>`${v}%`,v=>S.fto[1]=v/100);
-const ftoUI=[...document.querySelectorAll('#ftos .ctl')].map(d=>({set(v){d.querySelector('input').value=v;d.querySelector('output').textContent=v+'%';}}));
 const pumpUI=slider(document.getElementById('pumpCtl'),'','ความเร็วรอบ',0,100,1,S.pumpSpeed*100,v=>`${v}% (${(CFG.pump.qmax*v/100*1000).toFixed(1)} L/s)`,v=>S.pumpSpeed=v/100);
 slider(document.getElementById('simCtl'),'','ความเร็วจำลอง',1,20,1,1,v=>`×${v}`,v=>S.speed=v);
 
@@ -556,7 +527,7 @@ const mm=v=>(v*1000).toFixed(0)+' mm',ls=v=>(v*1000).toFixed(2)+' L/s';
 function updateReadout(){
   const rows=[['ระดับน้ำถังบน',mm(S.VU/upper.area)],['หน้า iGate2',mm(dAt(0,gateS[1]))],['หน้า iGate3',mm(dAt(1,gateS[2]))],
     ['หน้าฝาย',mm(dAt(2,LTOT))],['ระดับน้ำถังล่าง',mm(S.VL/lower.area)],['Q ปั๊ม',ls(S.Q.pump)],
-    ...S.Q.fto.map((q,i)=>[`Q ${CFG.ftos[i].id}`,ls(q)]),['Q ฝาย',ls(S.Q.weir)]];
+    ['Q ฝาย',ls(S.Q.weir)]];
   ro.innerHTML=rows.map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('');
   warnEl.textContent=S.warn; updateGateMeta();
 }
@@ -685,9 +656,9 @@ renderer.domElement.addEventListener('pointerup',e=>{
 
 /* =====================================================================
    DIGITAL TWIN API  (window.iGateTwin)  และ WebSocket ?ws=ws://host:port
-   {"gates_mm":[60,80,100], "gates_q_lps":[null,3.0,null], "fto_pct":[0,30],
+   {"gates_mm":[60,80,100], "gates_q_lps":[null,3.0,null],
     "pump":{"on":true,"pct":70}, "levels_mm":{"upper":200,"reach":[120,90,140],"lower":250},
-    "flows_lps":{"pump":4.2,"gate":[4.1,3.0,2.5],"fto":[0,0.8],"weir":2.4}}
+    "flows_lps":{"pump":4.2,"gate":[4.1,3.0,2.5],"weir":2.4}}
    ===================================================================== */
 const gIndex=id=>typeof id==='number'?id:CFG.gates.findIndex(g=>g.id===id);
 const reachDown=[gateS[1],gateS[2],LTOT];
@@ -696,25 +667,23 @@ const api={
   setGate(id,mmv,immediate=S.mode==='live',source='API'){const i=gIndex(id);S.gmode[i]='open';S.target[i]=mmv/1000;if(immediate)S.open[i]=S.target[i];gateUI[i].refresh();logGateOpen(i,S.target[i],'Manual',source);},
   setGateQ(id,lps,source='API'){const i=gIndex(id);S.gmode[i]='q';S.qset[i]=lps/1000;gateUI[i].refresh();logGateOpen(i,null,`Q-Control (${lps} L/s)`,source);},
   openingForQ(id,lps){const i=gIndex(id);const {hu,hd}=heads(i);return solveOpening(hu,hd,lps/1000);},
-  setFTO(id,pct){const i=typeof id==='number'?id:CFG.ftos.findIndex(f=>f.id===id);S.fto[i]=pct/100;ftoUI[i].set(pct);},
   setPump(on,pct){S.pumpOn=!!on;if(pct!=null){S.pumpSpeed=pct/100;pumpUI.set(pct);}setPumpBtn();},
   setLevels({upper:u,reach,lower:l}={}){
     if(u!=null)S.VU=upper.area*u/1000; if(l!=null)S.VL=lower.area*l/1000;
     if(reach)reach.forEach((d,r)=>{if(d==null)return;const eta=bedAt(reachDown[r])+d/1000;S.V[r]=volOf(reaches[r],eta);S.eta[r]=eta;});
   },
-  setFlows({pump,gate,fto,weir}={}){if(pump!=null)S.Q.pump=pump/1000;if(gate)S.Q.gate=gate.map(q=>q/1000);if(fto)S.Q.fto=fto.map(q=>q/1000);if(weir!=null)S.Q.weir=weir/1000;},
+  setFlows({pump,gate,weir}={}){if(pump!=null)S.Q.pump=pump/1000;if(gate)S.Q.gate=gate.map(q=>q/1000);if(weir!=null)S.Q.weir=weir/1000;},
   apply(m,src='WebSocket'){
     m.gates_mm?.forEach((v,i)=>v!=null&&api.setGate(i,v,true,src));
     m.gates_q_lps?.forEach((v,i)=>v!=null&&api.setGateQ(i,v,src));
-    m.fto_pct?.forEach((v,i)=>v!=null&&api.setFTO(i,v));
     if(m.pump)api.setPump(m.pump.on,m.pump.pct);
     if(m.levels_mm)api.setLevels(m.levels_mm);
     if(m.flows_lps)api.setFlows(m.flows_lps);
   },
   getState(){return {mode:S.mode,gates:CFG.gates.map((g,i)=>{const {hu,hd}=heads(i);return {id:g.id,control:S.gmode[i],open_m:S.open[i],target_m:S.target[i],qset_m3s:S.qset[i],q_m3s:S.Q.gate[i],us_m:hu,ds_m:hd};}),
-    fto_pct:S.fto.map(v=>v*100),pump:{on:S.pumpOn,pct:S.pumpSpeed*100},
+    pump:{on:S.pumpOn,pct:S.pumpSpeed*100},
     levels_mm:{upper:S.VU/upper.area*1000,reach:reachDown.map((s,r)=>dAt(r,s)*1000),lower:S.VL/lower.area*1000},
-    flows_lps:{pump:S.Q.pump*1000,gate:S.Q.gate.map(q=>q*1000),fto:S.Q.fto.map(q=>q*1000),weir:S.Q.weir*1000},warning:S.warn};},
+    flows_lps:{pump:S.Q.pump*1000,gate:S.Q.gate.map(q=>q*1000),weir:S.Q.weir*1000},warning:S.warn};},
   logs:{levels:wlLog,gateOpen:goLog}
 };
 window.iGateTwin=api;
